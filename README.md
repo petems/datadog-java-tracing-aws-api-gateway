@@ -37,6 +37,16 @@ For each API, one trace that looks like this:
 
 If the feature doesn't work, `servlet.request` is the root and there is no gateway span.
 
+What it looks like in Datadog (REST API trace, with the service renamed through `DD_SERVICE_MAPPING`):
+the purple `aws.apigateway` span from `java-apigw-rest-gateway` is the root, and the Java service's
+`GET /hello` and `DemoApplication.hello` spans sit under it.
+
+![Flame graph: aws.apigateway inferred span as root, Java servlet and handler spans as children](docs/trace-flame-graph.png)
+
+Traces for `GET /health` have no gateway span. Those are the load balancer's health checks, which go
+straight to the instance without passing through API Gateway. Filter on `resource_name:"GET /hello"` to
+see only API Gateway traffic.
+
 ## Prerequisites
 
 * `aws` CLI with working credentials (e.g. `export AWS_PROFILE=my-profile && aws sso login`)
