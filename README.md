@@ -1,0 +1,105 @@
+# dd-trace-java + AWS API Gateway inferred spans: minimal test
+
+Checks the triage claim that dd-trace-java (1.56.0+) creates **inferred proxy spans**
+for AWS API Gateway REST (v1, `aws-apigateway`) and HTTP (v2, `aws-httpapi`) APIs
+when `DD_TRACE_INFERRED_PROXY_SERVICES_ENABLED=true`.
+
+## What gets built
+
+```
+curl ──► API Gateway REST API (v1)  ─┐  each injects x-dd-proxy-* headers
+curl ──► API Gateway HTTP API (v2)  ─┤
+                                     ▼
+                    VPC Link ─► internal NLB :80 ─► EC2 :8080
+                                                    ├─ Spring Boot app (no tracing code)
+                                                    │   java -javaagent:dd-java-agent.jar
+                                                    │   DD_TRACE_INFERRED_PROXY_SERVICES_ENABLED=true
+                                                    └─ Datadog Agent ─► Datadog
+```
+
+Datadog side (also in Terraform, `terraform/datadog.tf`):
+* a dedicated **API key** for the Agent, stored in SSM and revoked on destroy
+* an **APM retention filter** keeping 100% of spans for `env:apigw-test`, so the
+  verify script can always find them through the Spans API
+
+No Datadog AWS integration is needed. The Java tracer builds the inferred span
+entirely from the headers API Gateway injects.
+
+## Expected result
+
+For each API, one trace that looks like this:
+
+| span | service | notes |
+|---|---|---|
+| `aws.apigateway` (REST) / `aws.httpapi` (HTTP) | `<api-id>.execute-api.<region>.amazonaws.com` | **trace root**, `component`, `stage`, `apiid`, `account_id`, `region` tags |
+| └ `servlet.request` | `java-apigw-demo` | the Java service, **child of the inferred span** |
+|   └ `spring.handler` | `java-apigw-demo` | |
+
+If the feature doesn't work, `servlet.request` is the root and there is no gateway span.
+
+## Prerequisites
+
+* `aws` CLI with working credentials (e.g. `export AWS_PROFILE=my-profile && aws sso login`)
+* `terraform` >= 1.5, `mvn` + JDK 21+, `jq`, `curl`
+* Datadog **API key** and **application key** for the target org (the app key
+  needs permission to create API keys and retention filters, and to read spans)
+
+## Run it
+
+```bash
+export DD_API_KEY=...        # used by Terraform's Datadog provider and verify.sh
+export DD_APP_KEY=...
+export AWS_PROFILE=my-profile
+# optional: terraform/terraform.tfvars, e.g.
+#   extra_tags   = { owner = "you@example.com" }   # tags your AWS account policy requires
+#   datadog_site = "datadoghq.eu"
+
+./scripts/deploy.sh          # mvn package + terraform apply (~5 min, VPC Links are slow)
+./scripts/test.sh            # waits for backend, sends 10 requests to each API, prints headers received
+./scripts/verify.sh          # queries the Datadog Spans API and checks root/child relationship
+./scripts/destroy.sh         # tear down
+```
+
+`verify.sh` prints a PASS/FAIL per API plus a link to the trace in Datadog.
+Manual check: **APM → Traces**, query `env:apigw-test`, open a trace.
+
+## Knobs
+
+| Variable | Default | Why you'd change it |
+|---|---|---|
+| `dd_java_agent_version` | `1.69.1` | `1.55.0` shows the "before" behaviour (no inferred span); `aws-httpapi` needs 1.61.0+ |
+| `http_api_proxy_value` | `aws-httpapi` | The public docs currently tell v2 users to send `aws-apigateway`; set it to that to test the documented path (span becomes `aws.apigateway`) |
+| `datadog_site` | `datadoghq.com` | Other DD sites |
+| `aws_region` | `us-east-1` | |
+
+## Debugging
+
+* `test.sh` prints the `x-dd-proxy-*` headers the app actually received. If
+  they're missing, the problem is in API Gateway, not the tracer.
+* Shell onto the box: `aws ssm start-session --target $(terraform -chdir=terraform output -raw instance_id)`
+  * bootstrap log: `sudo tail -f /var/log/cloud-init-output.log`
+  * app + tracer startup log (look for `inferred` in the config dump): `sudo journalctl -u apigw-demo`
+  * agent: `sudo datadog-agent status` (APM section)
+* **Gateway service names:** by default the tracer names the inferred span's service after the
+  API domain (`<api-id>.execute-api.<region>.amazonaws.com`), and Datadog strips leading digits
+  (`4abc12xyz9...` becomes `abc12xyz9...`). This stack sets `DD_SERVICE_MAPPING` on the app so the
+  spans show as `java-apigw-rest-gateway` / `java-apigw-http-gateway` (variables
+  `rest_api_service_name` / `http_api_service_name`). `verify.sh` matches on the `@apiid` tag, so it
+  works either way.
+* HTTP API (v2) only gives second precision for `requestTimeEpoch`, so the
+  inferred span's start time is approximate (documented limitation).
+
+## Files
+
+```
+app/                     Spring Boot app (echoes the proxy headers it receives)
+terraform/backend.tf     VPC, EC2, NLB, IAM, S3 artifact
+terraform/apigateway.tf  REST + HTTP APIs with the x-dd-proxy-* header mappings  <- the bit that matters
+terraform/datadog.tf     Datadog API key, retention filter, SSM parameter
+terraform/user_data.sh.tftpl  installs Agent + Corretto + dd-java-agent, runs app via systemd
+scripts/                 deploy / test / verify / destroy
+```
+
+See [FINDINGS.md](FINDINGS.md) for the v2 `aws-httpapi` vs docs research.
+
+Reference: https://docs.datadoghq.com/tracing/trace_collection/proxy_setup/apigateway/

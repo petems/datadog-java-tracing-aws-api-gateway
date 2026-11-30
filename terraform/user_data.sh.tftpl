@@ -1,0 +1,46 @@
+#!/bin/bash
+# Bootstraps: Datadog Agent + Corretto 21 + dd-java-agent + the demo app as a systemd service.
+# Logs: /var/log/cloud-init-output.log
+set -euxo pipefail
+
+REGION="${aws_region}"
+
+# --- Datadog Agent (APM listens on localhost:8126 by default) ---------------
+DD_API_KEY="$(aws ssm get-parameter --region "$REGION" --with-decryption \
+  --name "${dd_api_key_param}" --query Parameter.Value --output text)"
+
+DD_API_KEY="$DD_API_KEY" DD_SITE="${dd_site}" DD_ENV="${dd_env}" \
+  bash -c "$(curl -fsSL https://install.datadoghq.com/scripts/install_script_agent7.sh)"
+
+# --- Java runtime, tracer, app ----------------------------------------------
+dnf install -y java-21-amazon-corretto-headless
+
+mkdir -p /opt/app
+curl -fsSL -o /opt/app/dd-java-agent.jar \
+  "https://repo1.maven.org/maven2/com/datadoghq/dd-java-agent/${dd_java_agent_version}/dd-java-agent-${dd_java_agent_version}.jar"
+aws s3 cp --region "$REGION" "${jar_s3_uri}" /opt/app/app.jar
+
+cat >/etc/systemd/system/apigw-demo.service <<'UNIT'
+[Unit]
+Description=Java API Gateway inferred-span demo
+After=network-online.target datadog-agent.service
+
+[Service]
+Environment=DD_SERVICE=${dd_service}
+Environment=DD_ENV=${dd_env}
+Environment=DD_VERSION=${dd_java_agent_version}
+# The feature under test:
+Environment=DD_TRACE_INFERRED_PROXY_SERVICES_ENABLED=true
+# Give the inferred gateway spans readable service names instead of "<api-id>.execute-api..."
+Environment=DD_SERVICE_MAPPING=${dd_service_mapping}
+# Handy while testing: logs tracer config at startup (check journalctl for it)
+Environment=DD_TRACE_STARTUP_LOGS=true
+ExecStart=/usr/bin/java -javaagent:/opt/app/dd-java-agent.jar -jar /opt/app/app.jar --server.port=8080
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+
+systemctl daemon-reload
+systemctl enable --now apigw-demo
