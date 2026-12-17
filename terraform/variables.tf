@@ -48,10 +48,77 @@ variable "http_api_proxy_value" {
   default     = "aws-httpapi"
 }
 
+variable "runtime" {
+  description = <<-EOT
+    Which backend setup to deploy:
+      "springboot-corretto" (default): Spring Boot 3 fat jar, embedded Tomcat, Amazon Corretto 21.
+      "tomcat-semeru": plain servlet WAR in standalone Apache Tomcat 9 on IBM Semeru (OpenJ9) 17,
+                       for the use case of component=tomcat-server on IBM Corporation 17.0.8.1 / openj9-0.40.0.
+  EOT
+  type        = string
+  default     = "springboot-corretto"
+
+  validation {
+    condition     = contains(["springboot-corretto", "tomcat-semeru"], var.runtime)
+    error_message = "runtime must be \"springboot-corretto\" or \"tomcat-semeru\"."
+  }
+}
+
 variable "jar_path" {
   description = "Path to the built Spring Boot jar."
   type        = string
   default     = "../app/target/apigw-demo.jar"
+}
+
+variable "war_path" {
+  description = "runtime = tomcat-semeru only: path to the built servlet WAR (deployed as Tomcat's ROOT webapp)."
+  type        = string
+  default     = "../app-tomcat/target/apigw-demo.war"
+}
+
+variable "semeru_url" {
+  description = "runtime = tomcat-semeru only: IBM Semeru (OpenJ9) JDK tarball. Default is 17.0.8.1 / openj9-0.40.0."
+  type        = string
+  default     = "https://github.com/ibmruntimes/semeru17-binaries/releases/download/jdk-17.0.8.1%2B1_openj9-0.40.0/ibm-semeru-open-jdk_x64_linux_17.0.8.1_1_openj9-0.40.0.tar.gz"
+
+  # Interpolated into the bootstrap shell script, so only allow plain URL characters.
+  validation {
+    condition     = can(regex("^https://[A-Za-z0-9./_%+~-]+$", var.semeru_url))
+    error_message = "semeru_url must be an https URL made of letters, digits and ./_%+~- only."
+  }
+}
+
+variable "semeru_sha256" {
+  description = "runtime = tomcat-semeru only: SHA-256 of the semeru_url tarball. Change it together with semeru_url."
+  type        = string
+  default     = "27a20fd8e872b12e5d019233f41b634f89b07d02d53a3d9e8570bf49261a066a"
+
+  validation {
+    condition     = can(regex("^[0-9a-f]{64}$", var.semeru_sha256))
+    error_message = "semeru_sha256 must be 64 lowercase hex characters."
+  }
+}
+
+variable "tomcat_version" {
+  description = "runtime = tomcat-semeru only: Apache Tomcat version (javax.servlet, so 9.x), from archive.apache.org."
+  type        = string
+  default     = "9.0.125"
+
+  validation {
+    condition     = can(regex("^9\\.0\\.[0-9]+$", var.tomcat_version))
+    error_message = "tomcat_version must look like 9.0.N (the app uses javax.servlet)."
+  }
+}
+
+variable "tomcat_sha512" {
+  description = "runtime = tomcat-semeru only: SHA-512 of apache-tomcat-<tomcat_version>.tar.gz. Change it together with tomcat_version."
+  type        = string
+  default     = "8ade0e83353f9b96ba3780c03c74f3f077b09602e3c3a2071f8e64214a55434a4374e6457443a9a84d8d8427fa184cd956383c7003aae0562839d7994e785f31"
+
+  validation {
+    condition     = can(regex("^[0-9a-f]{128}$", var.tomcat_sha512))
+    error_message = "tomcat_sha512 must be 128 lowercase hex characters."
+  }
 }
 
 variable "extra_tags" {

@@ -6,11 +6,15 @@ set -euxo pipefail
 REGION="${aws_region}"
 
 # --- Datadog Agent (APM listens on localhost:8126 by default) ---------------
+# xtrace off while the key is in play: it would print the decrypted key to cloud-init-output.log.
+set +x
 DD_API_KEY="$(aws ssm get-parameter --region "$REGION" --with-decryption \
   --name "${dd_api_key_param}" --query Parameter.Value --output text)"
 
 DD_API_KEY="$DD_API_KEY" DD_SITE="${dd_site}" DD_ENV="${dd_env}" \
   bash -c "$(curl -fsSL https://install.datadoghq.com/scripts/install_script_agent7.sh)"
+unset DD_API_KEY
+set -x
 
 # --- Java runtime, tracer, app ----------------------------------------------
 dnf install -y java-21-amazon-corretto-headless

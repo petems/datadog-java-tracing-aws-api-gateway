@@ -1,5 +1,7 @@
 app/target/
+app-tomcat/target/
 terraform/.terraform/
 terraform/*.tfstate*
 terraform/*.tfvars
 screenshot-*.png
+.last-test-run

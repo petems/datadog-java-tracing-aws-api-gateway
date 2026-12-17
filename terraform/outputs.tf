@@ -46,3 +46,7 @@ output "rest_api_service" {
 output "http_api_service" {
   value = var.http_api_service_name
 }
+
+output "runtime" {
+  value = var.runtime
+}

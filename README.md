@@ -33,7 +33,10 @@ For each API, one trace that looks like this:
 |---|---|---|
 | `aws.apigateway` (REST) / `aws.httpapi` (HTTP) | `<api-id>.execute-api.<region>.amazonaws.com` | **trace root**, `component`, `stage`, `apiid`, `account_id`, `region` tags |
 | └ `servlet.request` | `java-apigw-demo` | the Java service, **child of the inferred span** |
-|   └ `spring.handler` | `java-apigw-demo` | |
+|   └ `spring.handler` | `java-apigw-demo` | `springboot-corretto` runtime only |
+
+With `RUNTIME=tomcat-semeru` there is no Spring, so the trace is just the gateway span and one
+`servlet.request` child with `component=tomcat-server` (and the tag `apigw_runtime:tomcat-semeru`).
 
 If the feature doesn't work, `servlet.request` is the root and there is no gateway span.
 
@@ -73,6 +76,26 @@ export AWS_PROFILE=my-profile
 `verify.sh` prints a PASS/FAIL per API plus a link to the trace in Datadog.
 Manual check: **APM → Traces**, query `env:apigw-test`, open a trace.
 
+## Runtimes
+
+`deploy.sh` can deploy one of two backends to the same stack. Both run the same `/hello` + `/health` endpoints.
+
+| `RUNTIME` | Backend | Java | Tracer integration |
+|---|---|---|---|
+| `springboot-corretto` (default) | Spring Boot 3 fat jar, embedded Tomcat (`app/`) | Amazon Corretto 21 | `-javaagent` on `java -jar` |
+| `tomcat-semeru` | plain servlet WAR as ROOT in standalone Apache Tomcat 9 (`app-tomcat/`) | IBM Semeru 17.0.8.1, OpenJ9 0.40.0 (`java.vendor=IBM Corporation`) | `-javaagent` in `CATALINA_OPTS`, `component=tomcat-server` |
+
+```bash
+RUNTIME=tomcat-semeru ./scripts/deploy.sh   # swaps the EC2 instance; API Gateways/NLB stay
+./scripts/test.sh                           # also prints the JVM vendor/version for tomcat-semeru
+./scripts/verify.sh                         # also prints the child span's component
+```
+
+`RUNTIME` is passed as `-var` for that one apply only. A later plain `./scripts/deploy.sh` goes back to the
+default. To make the choice stick, set `runtime = "tomcat-semeru"` in `terraform/terraform.tfvars`.
+Change the versions with `semeru_url` + `semeru_sha256` and `tomcat_version` + `tomcat_sha512`: the bootstrap
+refuses archives that don't match the pinned checksum.
+
 ## Knobs
 
 | Variable | Default | Why you'd change it |
@@ -103,10 +126,12 @@ Manual check: **APM → Traces**, query `env:apigw-test`, open a trace.
 
 ```
 app/                     Spring Boot app (echoes the proxy headers it receives)
+app-tomcat/              same endpoints as a plain servlet WAR, for runtime = tomcat-semeru
 terraform/backend.tf     VPC, EC2, NLB, IAM, S3 artifact
 terraform/apigateway.tf  REST + HTTP APIs with the x-dd-proxy-* header mappings  <- the bit that matters
 terraform/datadog.tf     Datadog API key, retention filter, SSM parameter
 terraform/user_data.sh.tftpl  installs Agent + Corretto + dd-java-agent, runs app via systemd
+terraform/user_data_tomcat_semeru.sh.tftpl  installs Agent + Semeru + Tomcat 9 + dd-java-agent, deploys WAR as ROOT
 scripts/                 deploy / test / verify / destroy
 ```
 
