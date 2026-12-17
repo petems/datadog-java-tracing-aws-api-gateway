@@ -16,6 +16,10 @@ done
 echo
 [[ "$code" == "200" ]] || { echo "backend never returned 200 (last: $code). Check: aws ssm start-session --target $(out instance_id), then journalctl -u apigw-demo / cloud-init-output.log" >&2; exit 1; }
 
+# verify.sh only accepts spans from after this point, so traces from an earlier
+# deployment (e.g. before a runtime switch) can't satisfy it.
+date -u +%Y-%m-%dT%H:%M:%SZ >"$ROOT/.last-test-run"
+
 for api in REST HTTP; do
   url_var="${api}_URL"; url="${!url_var}"
   echo

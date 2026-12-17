@@ -9,11 +9,26 @@ REGION="${aws_region}"
 # WAR md5 (forces instance replacement when the app changes): ${war_md5}
 
 # --- Datadog Agent (APM listens on localhost:8126 by default) ---------------
+# Download the installer as its own step so a failed download stops the script
+# (curl inside "bash -c \"$(curl ...)\"" can fail silently and run an empty script).
+curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors \
+  -o /tmp/install_script_agent7.sh https://install.datadoghq.com/scripts/install_script_agent7.sh
+
+# xtrace off while the key is in play: it would print the decrypted key to cloud-init-output.log.
+set +x
 DD_API_KEY="$(aws ssm get-parameter --region "$REGION" --with-decryption \
   --name "${dd_api_key_param}" --query Parameter.Value --output text)"
+DD_API_KEY="$DD_API_KEY" DD_SITE="${dd_site}" DD_ENV="${dd_env}" bash /tmp/install_script_agent7.sh
+unset DD_API_KEY
+set -x
 
-DD_API_KEY="$DD_API_KEY" DD_SITE="${dd_site}" DD_ENV="${dd_env}" \
-  bash -c "$(curl -fsSL https://install.datadoghq.com/scripts/install_script_agent7.sh)"
+# Don't start Tomcat until the Agent's trace intake answers, so the app can't
+# come up healthy with nothing to send traces to.
+for _ in $(seq 1 60); do
+  curl -fsS -o /dev/null http://127.0.0.1:8126/info && break
+  sleep 2
+done
+curl -fsS -o /dev/null http://127.0.0.1:8126/info || { echo "Datadog Agent APM not listening on :8126" >&2; exit 1; }
 
 # --- IBM Semeru Runtime (OpenJ9) --------------------------------------------
 mkdir -p /opt/java
@@ -51,6 +66,8 @@ Environment="CATALINA_OPTS=-javaagent:/opt/tomcat/dd-java-agent.jar"
 Environment=DD_SERVICE=${dd_service}
 Environment=DD_ENV=${dd_env}
 Environment=DD_VERSION=${dd_java_agent_version}
+# Lets verify.sh prove a span came from this runtime, not an earlier deployment
+Environment=DD_TAGS=apigw_runtime:tomcat-semeru
 # The feature under test:
 Environment=DD_TRACE_INFERRED_PROXY_SERVICES_ENABLED=true
 # Give the inferred gateway spans readable service names instead of "<api-id>.execute-api..."
