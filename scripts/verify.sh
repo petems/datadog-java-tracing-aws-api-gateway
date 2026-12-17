@@ -59,7 +59,7 @@ check() { # $1 = label, $2 = operation name, $3 = API domain, $4 = expected serv
   local trace
   trace="$(spans "trace_id:$trace_id")"
   jq -r '.data[].attributes
-         | [.service, (.custom.operation_name // .operation_name // "-"), .resource_name, .span_id, .parent_id]
+         | [.service, (.custom.operation_name // .operation_name // "-"), (.custom.component // "-"), .resource_name, .span_id, .parent_id]
          | @tsv' <<<"$trace" | column -t -s $'\t' | sed 's/^/  /'
 
   # Pass condition: a span from the Java service whose parent is the inferred span.
@@ -67,6 +67,8 @@ check() { # $1 = label, $2 = operation name, $3 = API domain, $4 = expected serv
        '[.data[].attributes | select(.service==$s and (.parent_id|tostring)==$p)] | length > 0' \
        <<<"$trace" >/dev/null; then
     echo "PASS: $SERVICE span is a child of the $op inferred span"
+    echo "Child span component(s): $(jq -r --arg s "$SERVICE" --arg p "$root_id" \
+      '[.data[].attributes | select(.service==$s and (.parent_id|tostring)==$p) | .custom.component] | unique | join(",")' <<<"$trace")"
   else
     echo "FAIL: no $SERVICE span has parent_id=$root_id" >&2
     return 1

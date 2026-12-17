@@ -20,8 +20,13 @@ for api in REST HTTP; do
   url_var="${api}_URL"; url="${!url_var}"
   echo
   echo "==> $api API: $url"
+  body="$(curl -s "$url")"
+  if jq -e .jvm >/dev/null <<<"$body"; then   # only the tomcat-semeru app reports this
+    echo "Runtime that served it:"
+    jq .jvm <<<"$body"
+  fi
   echo "Headers the Java app received (these drive the inferred span):"
-  curl -s "$url" | jq .receivedTracingHeaders
+  jq .receivedTracingHeaders <<<"$body"
   for _ in $(seq 2 "$N"); do curl -s -o /dev/null "$url"; done
   echo "sent $N requests"
 done

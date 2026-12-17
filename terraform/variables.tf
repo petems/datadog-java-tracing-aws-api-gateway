@@ -48,10 +48,44 @@ variable "http_api_proxy_value" {
   default     = "aws-httpapi"
 }
 
+variable "runtime" {
+  description = <<-EOT
+    Which backend setup to deploy:
+      "springboot-corretto" (default): Spring Boot 3 fat jar, embedded Tomcat, Amazon Corretto 21.
+      "tomcat-semeru": plain servlet WAR in standalone Apache Tomcat 9 on IBM Semeru (OpenJ9) 17,
+                       for the use case of component=tomcat-server on IBM Corporation 17.0.8.1 / openj9-0.40.0.
+  EOT
+  type        = string
+  default     = "springboot-corretto"
+
+  validation {
+    condition     = contains(["springboot-corretto", "tomcat-semeru"], var.runtime)
+    error_message = "runtime must be \"springboot-corretto\" or \"tomcat-semeru\"."
+  }
+}
+
 variable "jar_path" {
   description = "Path to the built Spring Boot jar."
   type        = string
   default     = "../app/target/apigw-demo.jar"
+}
+
+variable "war_path" {
+  description = "runtime = tomcat-semeru only: path to the built servlet WAR (deployed as Tomcat's ROOT webapp)."
+  type        = string
+  default     = "../app-tomcat/target/apigw-demo.war"
+}
+
+variable "semeru_url" {
+  description = "runtime = tomcat-semeru only: IBM Semeru (OpenJ9) JDK tarball. Default is 17.0.8.1 / openj9-0.40.0."
+  type        = string
+  default     = "https://github.com/ibmruntimes/semeru17-binaries/releases/download/jdk-17.0.8.1%2B1_openj9-0.40.0/ibm-semeru-open-jdk_x64_linux_17.0.8.1_1_openj9-0.40.0.tar.gz"
+}
+
+variable "tomcat_version" {
+  description = "runtime = tomcat-semeru only: Apache Tomcat version (javax.servlet, so 9.x), from archive.apache.org."
+  type        = string
+  default     = "9.0.125"
 }
 
 variable "extra_tags" {

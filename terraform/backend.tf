@@ -84,12 +84,17 @@ resource "aws_s3_bucket_public_access_block" "artifacts" {
   restrict_public_buckets = true
 }
 
+locals {
+  tomcat_semeru = var.runtime == "tomcat-semeru"
+  artifact_path = local.tomcat_semeru ? var.war_path : var.jar_path
+}
+
 resource "aws_s3_object" "jar" {
   bucket = aws_s3_bucket.artifacts.id
-  key    = "apigw-demo.jar"
-  source = var.jar_path
+  key    = local.tomcat_semeru ? "apigw-demo.war" : "apigw-demo.jar"
+  source = local.artifact_path
   # source_hash, not etag: S3 uses multipart upload for the jar, so its etag never equals the MD5
-  source_hash = filemd5(var.jar_path)
+  source_hash = filemd5(local.artifact_path)
 }
 
 # --- IAM --------------------------------------------------------------------
@@ -153,15 +158,22 @@ resource "aws_instance" "app" {
     http_tokens = "required"
   }
 
-  user_data = templatefile("${path.module}/user_data.sh.tftpl", {
-    aws_region            = var.aws_region
-    dd_api_key_param      = aws_ssm_parameter.dd_api_key.name
-    dd_site               = var.datadog_site
-    dd_env                = var.dd_env
-    dd_service            = var.dd_service
-    dd_java_agent_version = var.dd_java_agent_version
-    dd_service_mapping    = local.dd_service_mapping
-    jar_s3_uri            = "s3://${aws_s3_bucket.artifacts.id}/${aws_s3_object.jar.key}"
+  # runtime picks the bootstrap script; both get the same variables (extra ones are ignored).
+  user_data = templatefile(
+    "${path.module}/${local.tomcat_semeru ? "user_data_tomcat_semeru.sh.tftpl" : "user_data.sh.tftpl"}", {
+      aws_region            = var.aws_region
+      dd_api_key_param      = aws_ssm_parameter.dd_api_key.name
+      dd_site               = var.datadog_site
+      dd_env                = var.dd_env
+      dd_service            = var.dd_service
+      dd_java_agent_version = var.dd_java_agent_version
+      dd_service_mapping    = local.dd_service_mapping
+      jar_s3_uri            = "s3://${aws_s3_bucket.artifacts.id}/${aws_s3_object.jar.key}"
+      war_s3_uri            = "s3://${aws_s3_bucket.artifacts.id}/${aws_s3_object.jar.key}"
+      war_md5               = filemd5(local.artifact_path)
+      semeru_url            = var.semeru_url
+      tomcat_version        = var.tomcat_version
+      tomcat_major          = split(".", var.tomcat_version)[0]
   })
   # Rebuild the box when the jar or bootstrap script changes.
   user_data_replace_on_change = true
