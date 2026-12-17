@@ -6,13 +6,15 @@
 set -euxo pipefail
 
 REGION="${aws_region}"
+
+# Downloads: retry transient failures and never hang forever on a stalled transfer.
+fetch() { curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors --connect-timeout 15 --max-time 600 -o "$1" "$2"; }
 # WAR md5 (forces instance replacement when the app changes): ${war_md5}
 
 # --- Datadog Agent (APM listens on localhost:8126 by default) ---------------
 # Download the installer as its own step so a failed download stops the script
 # (curl inside "bash -c \"$(curl ...)\"" can fail silently and run an empty script).
-curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors \
-  -o /tmp/install_script_agent7.sh https://install.datadoghq.com/scripts/install_script_agent7.sh
+fetch /tmp/install_script_agent7.sh https://install.datadoghq.com/scripts/install_script_agent7.sh
 
 # xtrace off while the key is in play: it would print the decrypted key to cloud-init-output.log.
 set +x
@@ -32,21 +34,24 @@ curl -fsS -o /dev/null http://127.0.0.1:8126/info || { echo "Datadog Agent APM n
 
 # --- IBM Semeru Runtime (OpenJ9) --------------------------------------------
 mkdir -p /opt/java
-curl -fsSL -o /tmp/semeru.tar.gz "${semeru_url}"
+fetch /tmp/semeru.tar.gz "${semeru_url}"
+# Pinned checksum (variable semeru_sha256): refuse to unpack or run anything that doesn't match.
+echo "${semeru_sha256}  /tmp/semeru.tar.gz" | sha256sum -c -
 tar -xzf /tmp/semeru.tar.gz -C /opt/java
 JAVA_HOME="$(find /opt/java -maxdepth 1 -mindepth 1 -type d | head -1)"
 "$JAVA_HOME/bin/java" -version
 
 # --- Apache Tomcat ----------------------------------------------------------
 useradd --system --home-dir /opt/tomcat --shell /sbin/nologin tomcat || true
-curl -fsSL -o /tmp/tomcat.tar.gz \
+fetch /tmp/tomcat.tar.gz \
   "https://archive.apache.org/dist/tomcat/tomcat-${tomcat_major}/v${tomcat_version}/bin/apache-tomcat-${tomcat_version}.tar.gz"
+echo "${tomcat_sha512}  /tmp/tomcat.tar.gz" | sha512sum -c -
 mkdir -p /opt/tomcat
 tar -xzf /tmp/tomcat.tar.gz -C /opt/tomcat --strip-components=1
 rm -rf /opt/tomcat/webapps/*
 
 # --- Tracer + app -----------------------------------------------------------
-curl -fsSL -o /opt/tomcat/dd-java-agent.jar \
+fetch /opt/tomcat/dd-java-agent.jar \
   "https://repo1.maven.org/maven2/com/datadoghq/dd-java-agent/${dd_java_agent_version}/dd-java-agent-${dd_java_agent_version}.jar"
 aws s3 cp --region "$REGION" "${war_s3_uri}" /opt/tomcat/webapps/ROOT.war
 chown -R tomcat:tomcat /opt/tomcat

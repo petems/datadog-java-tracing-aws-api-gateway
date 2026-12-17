@@ -172,6 +172,8 @@ resource "aws_instance" "app" {
       war_s3_uri            = "s3://${aws_s3_bucket.artifacts.id}/${aws_s3_object.jar.key}"
       war_md5               = filemd5(local.artifact_path)
       semeru_url            = var.semeru_url
+      semeru_sha256         = var.semeru_sha256
+      tomcat_sha512         = var.tomcat_sha512
       tomcat_version        = var.tomcat_version
       tomcat_major          = split(".", var.tomcat_version)[0]
   })

@@ -33,7 +33,10 @@ For each API, one trace that looks like this:
 |---|---|---|
 | `aws.apigateway` (REST) / `aws.httpapi` (HTTP) | `<api-id>.execute-api.<region>.amazonaws.com` | **trace root**, `component`, `stage`, `apiid`, `account_id`, `region` tags |
 | └ `servlet.request` | `java-apigw-demo` | the Java service, **child of the inferred span** |
-|   └ `spring.handler` | `java-apigw-demo` | |
+|   └ `spring.handler` | `java-apigw-demo` | `springboot-corretto` runtime only |
+
+With `RUNTIME=tomcat-semeru` there is no Spring, so the trace is just the gateway span and one
+`servlet.request` child with `component=tomcat-server` (and the tag `apigw_runtime:tomcat-semeru`).
 
 If the feature doesn't work, `servlet.request` is the root and there is no gateway span.
 
@@ -90,7 +93,8 @@ RUNTIME=tomcat-semeru ./scripts/deploy.sh   # swaps the EC2 instance; API Gatewa
 
 `RUNTIME` is passed as `-var` for that one apply only. A later plain `./scripts/deploy.sh` goes back to the
 default. To make the choice stick, set `runtime = "tomcat-semeru"` in `terraform/terraform.tfvars`.
-Change the versions with `semeru_url` and `tomcat_version`.
+Change the versions with `semeru_url` + `semeru_sha256` and `tomcat_version` + `tomcat_sha512`: the bootstrap
+refuses archives that don't match the pinned checksum.
 
 ## Knobs
 
